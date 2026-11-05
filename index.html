@@ -364,6 +364,8 @@ function laad() {
 function sla() { try { localStorage.setItem(SKEY, JSON.stringify(col)); } catch (e) { } }
 
 function persistNew(item) {
+  // Firestore weigert 'undefined'-waarden (oude platen missen soms velden): die laten we weg
+  item = JSON.parse(JSON.stringify(item));
   if (syncMode) return firestoreDb.collection('platen').doc(item.id).set(item);
   col.push(item); sla(); return Promise.resolve();
 }
@@ -746,10 +748,10 @@ async function plaatOpslaan() {
   if (!a || !t) { showErr('Artiest en titel zijn verplicht'); return; }
   var id = editingId || ('r' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
   var existing = editingId ? col.find(function (p) { return p.id === editingId; }) : null;
-  var volgnummer = existing ? existing.volgnummer : (Math.max(0, ...col.map(function (p) { return p.volgnummer || 0; })) + 1);
+  var volgnummer = (existing && existing.volgnummer) || (Math.max(0, ...col.map(function (p) { return p.volgnummer || 0; })) + 1);
   var item = {
     id: id, volgnummer: volgnummer,
-    inventarisnummer: existing ? existing.inventarisnummer : formatInventoryNumber(volgnummer),
+    inventarisnummer: (existing && existing.inventarisnummer) || formatInventoryNumber(volgnummer),
     artiest: a, titel: t,
     jaar: parseInt(document.getElementById('fj').value) || null,
     label: document.getElementById('fl').value.trim(),
