@@ -98,6 +98,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 .modal-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
 .modal-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
 
+.field select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fff; font-size: 14px; }
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field.full { grid-column: 1 / -1; }
@@ -167,6 +168,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
         <div class="dropdown-menu" id="exportMenu">
           <button type="button" id="exportPdfBtn">Naar PDF</button>
           <button type="button" id="exportXlsBtn">Naar Excel</button>
+          <button type="button" id="qrMenuBtn">QR-stickers (PDF)</button>
         </div>
       </div>
       <div class="dropdown-wrap">
@@ -258,6 +260,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
     <div class="modal-body" id="detailBody"></div>
     <div class="modal-foot">
       <button class="btn-outline" id="detailCloseBtn">Sluiten</button>
+      <button class="btn-outline" id="detailQrBtn">QR-sticker</button>
       <button class="btn-outline danger" id="detailDeleteBtn" style="color:var(--rust);">Verwijderen</button>
     </div>
   </div>
@@ -280,6 +283,42 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
     <div class="modal-foot">
       <button class="btn-outline" id="cancelBatchBtn">Annuleren</button>
       <button class="btn-primary" id="saveBatchBtn">Bewaar alles</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay settings-modal" id="qrOverlay">
+  <div class="modal">
+    <div class="modal-head"><h2 class="serif">QR-stickers</h2><button id="closeQr">&#10005;</button></div>
+    <div class="modal-body">
+      <p class="settings-text">
+        Maak een vel met QR-codes om op je platenhoezen te plakken.
+        Scan je de sticker met je telefoon of iPad, dan opent de Platencollectie meteen op die plaat.
+      </p>
+      <div class="field full">
+        <label for="qrScope">Welke platen?</label>
+        <select id="qrScope"></select>
+      </div>
+      <div class="field full" style="margin-top:10px;">
+        <label for="qrFrom">Vanaf nummer (handig voor alleen de nieuwe platen)</label>
+        <input id="qrFrom" type="number" min="1" value="1" inputmode="numeric">
+      </div>
+      <div class="field full" style="margin-top:10px;">
+        <label for="qrLayout">Formaat</label>
+        <select id="qrLayout">
+          <option value="label">Etiketvel 63,5 &times; 38,1 mm (3 &times; 7 per A4, zoals Avery L7160)</option>
+          <option value="mini">Kleine vierkante stickers 32 &times; 32 mm (6 &times; 8 per A4)</option>
+        </select>
+      </div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;">
+        <input type="checkbox" id="qrGuides" checked> Knipranden tonen (handig op gewoon papier)
+      </label>
+      <p class="settings-text" id="qrInfo" style="margin-top:10px;"></p>
+      <div id="qrError" class="error-box" style="display:none;"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-outline" id="qrCancelBtn">Sluiten</button>
+      <button class="btn-primary" id="qrMakeBtn">PDF maken</button>
     </div>
   </div>
 </div>
@@ -321,6 +360,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 'use strict';
 
@@ -420,6 +460,7 @@ function sortCol(list) {
 
 function render() {
   renderFilters();
+  if (typeof openPendingLink === 'function') openPendingLink();
   document.getElementById('exportPdfBtn').disabled = col.length === 0;
   document.getElementById('exportXlsBtn').disabled = col.length === 0;
 
@@ -493,6 +534,7 @@ function detailField(label, value) {
   return '<div><p class="detail-field-label">' + escapeHtml(label) + '</p><p class="detail-field-value">' + escapeHtml(String(value)) + '</p></div>';
 }
 function openDetail(item) {
+  currentDetailItem = item;
   document.getElementById('detailTitle').textContent = item.titel || 'Plaat';
   var photos = getPhotos(item);
   var photoHtml = photos.length ? '<div class="detail-photo-grid">' + photos.map(function (src, i) { return '<img src="' + src + '" alt="Foto ' + (i + 1) + '">'; }).join('') + '</div>' : '<p class="detail-field-value">Geen foto</p>';
@@ -1196,6 +1238,129 @@ async function handleExportPdf() {
 }
 document.getElementById('exportPdfBtn').onclick = function () { closeAllMenus(); handleExportPdf(); };
 document.getElementById('exportXlsBtn').onclick = function () { closeAllMenus(); handleExportXls(); };
+
+// ---------- QR-stickers + directe link naar een plaat ----------
+function appBaseUrl() { return location.origin + location.pathname; }
+function itemLink(item) { return appBaseUrl() + '#plaat=' + encodeURIComponent(item.id); }
+
+var pendingLinkId = null;
+function readLinkFromHash() {
+  var m = location.hash.match(/^#plaat=(.+)$/);
+  pendingLinkId = m ? decodeURIComponent(m[1]) : null;
+}
+function openPendingLink() {
+  if (!pendingLinkId || !col.length) return;
+  var item = col.find(function (p) { return p.id === pendingLinkId; });
+  pendingLinkId = null;
+  if (item) openDetail(item);
+  else showGlobalError('Deze QR-sticker verwijst naar een plaat die niet (meer) in deze collectie staat.');
+}
+window.addEventListener('hashchange', function () { readLinkFromHash(); openPendingLink(); });
+readLinkFromHash();
+
+var qrOverlay = document.getElementById('qrOverlay');
+var QR_LAYOUTS = {
+  label: { cols: 3, rows: 7, w: 63.5, h: 38.1, left: 7.2, top: 15.15, gapX: 2.5, qr: 28 },
+  mini:  { cols: 6, rows: 8, w: 32,   h: 32,   left: 9,   top: 20,    gapX: 0,   qr: 26 }
+};
+var qrItemsOverride = null; // één losse sticker vanuit het detailscherm
+
+function qrCandidates() {
+  if (qrItemsOverride) return qrItemsOverride;
+  var scope = document.getElementById('qrScope').value;
+  var from = parseInt(document.getElementById('qrFrom').value, 10) || 1;
+  return col.slice()
+    .filter(function (p) { return (p.volgnummer || 0) >= from; })
+    .filter(function (p) { return scope === '__all' || (p.genre || '').trim() === scope; })
+    .sort(function (a, b) { return (a.volgnummer || 0) - (b.volgnummer || 0); });
+}
+function updateQrInfo() {
+  var n = qrCandidates().length;
+  var l = QR_LAYOUTS[document.getElementById('qrLayout').value];
+  var vellen = Math.ceil(n / (l.cols * l.rows));
+  document.getElementById('qrInfo').textContent = n
+    ? n + ' sticker' + (n === 1 ? '' : 's') + ' op ' + vellen + ' vel' + (vellen === 1 ? '' : 'len') + '.'
+    : 'Geen platen gevonden voor deze keuze.';
+  document.getElementById('qrMakeBtn').disabled = !n;
+}
+function openQrDialog(single) {
+  qrItemsOverride = single ? [single] : null;
+  var scope = document.getElementById('qrScope');
+  var from = document.getElementById('qrFrom');
+  document.getElementById('qrError').style.display = 'none';
+  if (single) {
+    scope.innerHTML = '<option>' + escapeHtml((single.artiest || '') + ' - ' + (single.titel || '')) + '</option>';
+    scope.disabled = true; from.disabled = true;
+  } else {
+    scope.disabled = false; from.disabled = false;
+    var genres = []; col.forEach(function (p) { var g = (p.genre || '').trim(); if (g && genres.indexOf(g) < 0) genres.push(g); });
+    genres.sort(function (a, b) { return a.localeCompare(b, 'nl'); });
+    scope.innerHTML = '<option value="__all">Alle platen (' + col.length + ')</option>' +
+      genres.map(function (g) { return '<option value="' + escapeHtml(g) + '">' + escapeHtml(g) + '</option>'; }).join('');
+  }
+  updateQrInfo();
+  qrOverlay.classList.add('open');
+}
+
+function drawQr(doc, text, x, y, size) {
+  var qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+  var n = qr.getModuleCount(), quiet = 2, cell = size / (n + quiet * 2);
+  doc.setFillColor(255, 255, 255); doc.rect(x, y, size, size, 'F');
+  doc.setFillColor(0, 0, 0);
+  for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) {
+    if (qr.isDark(r, c)) doc.rect(x + (c + quiet) * cell, y + (r + quiet) * cell, cell + 0.02, cell + 0.02, 'F');
+  }
+}
+
+function makeQrPdf() {
+  var err = document.getElementById('qrError'); err.style.display = 'none';
+  var btn = document.getElementById('qrMakeBtn');
+  try {
+    if (!window.qrcode || !window.jspdf) throw new Error('De QR- of PDF-bibliotheek kon niet geladen worden. Controleer je internetverbinding.');
+    if (location.protocol === 'file:') throw new Error('Open de Platencollectie via zijn webadres (niet als los bestand), anders werken de QR-codes niet op je telefoon.');
+    var list = qrCandidates(); if (!list.length) return;
+    btn.disabled = true;
+    var key = document.getElementById('qrLayout').value, L = QR_LAYOUTS[key];
+    var guides = document.getElementById('qrGuides').checked;
+    var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+    var perPage = L.cols * L.rows;
+    list.forEach(function (it, idx) {
+      if (idx > 0 && idx % perPage === 0) doc.addPage();
+      var pos = idx % perPage, col_ = pos % L.cols, row = Math.floor(pos / L.cols);
+      var x = L.left + col_ * (L.w + L.gapX), y = L.top + row * L.h;
+      if (guides) { doc.setDrawColor(200); doc.setLineWidth(0.1); doc.rect(x, y, L.w, L.h); }
+      var nr = it.inventarisnummer || formatInventoryNumber(it.volgnummer || 0);
+      doc.setTextColor(0, 0, 0);
+      if (key === 'label') {
+        var qx = x + 3, qy = y + (L.h - L.qr) / 2;
+        drawQr(doc, itemLink(it), qx, qy, L.qr);
+        var tx = qx + L.qr + 2, tw = L.w - (tx - x) - 2;
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(nr, tx, y + 10);
+        doc.setFontSize(9); doc.text(doc.splitTextToSize(it.artiest || '', tw).slice(0, 2), tx, y + 16);
+        doc.setFont('helvetica', 'normal'); doc.text(doc.splitTextToSize(it.titel || '', tw).slice(0, 3), tx, y + 16 + 4.2 * Math.min(2, doc.splitTextToSize(it.artiest || '', tw).length));
+      } else {
+        drawQr(doc, itemLink(it), x + (L.w - L.qr) / 2, y + 1, L.qr);
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+        doc.text(nr, x + L.w / 2, y + L.h - 1.5, { align: 'center' });
+      }
+    });
+    doc.save(list.length === 1 ? 'qr-sticker-' + (list[0].inventarisnummer || 'plaat') + '.pdf' : 'qr-stickers.pdf');
+  } catch (e) {
+    err.textContent = 'QR-stickers maken is niet gelukt: ' + (e && e.message ? e.message : String(e));
+    err.style.display = 'block';
+  } finally { btn.disabled = false; }
+}
+
+var currentDetailItem = null;
+document.getElementById('qrMenuBtn').onclick = function () { closeAllMenus(); openQrDialog(null); };
+document.getElementById('detailQrBtn').onclick = function () { if (currentDetailItem) { closeDetail(); openQrDialog(currentDetailItem); } };
+document.getElementById('qrScope').addEventListener('change', updateQrInfo);
+document.getElementById('qrFrom').addEventListener('input', updateQrInfo);
+document.getElementById('qrLayout').addEventListener('change', updateQrInfo);
+document.getElementById('closeQr').onclick = function () { qrOverlay.classList.remove('open'); };
+document.getElementById('qrCancelBtn').onclick = function () { qrOverlay.classList.remove('open'); };
+document.getElementById('qrMakeBtn').onclick = makeQrPdf;
+qrOverlay.addEventListener('click', function (e) { if (e.target === qrOverlay) qrOverlay.classList.remove('open'); });
 
 renderFotoArea();
 initSync();
