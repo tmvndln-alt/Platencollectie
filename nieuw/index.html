@@ -522,6 +522,12 @@ main{max-width:1240px;padding:20px max(16px,4vw) 60px}
 #bak button{display:block}.bakknop button{justify-content:center;font-size:22px}
 #d-beeld,#d-beeld img{position:absolute;inset:0;width:100%;height:100%}#d-beeld img{object-fit:contain}
 .detail-stamp:empty{display:none}
+#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
+@media(min-width:620px){#grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(min-width:960px){#grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#grid .k,.rij .k{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0;height:auto}
+.rij{align-items:stretch}
+.k img,.rij .k img,.k .geen{width:100%;height:auto;aspect-ratio:1;object-fit:cover;flex:none}
+.k b,.k .titel{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}.k b{-webkit-line-clamp:1;hyphens:none;word-break:break-all}.k .titel{-webkit-line-clamp:2}
 </style>
 </head>
 <body>
@@ -886,12 +892,7 @@ function renderKast() {
   emptyTitle.textContent = col.length ? 'Niets gevonden.' : 'De platenkast is nog leeg.';
   emptyHint.textContent = col.length ? 'Probeer een andere zoekterm.' : 'Voeg je eerste plaat toe met een foto.';
   renderBak();
-  const n = kolommen(), hoog = Array(n).fill(0), kol = Array(n).fill('');
-  zichtbaar.forEach((it) => {
-    const i = hoog.indexOf(Math.min(...hoog)), p = getItemPhotos(it), f = p.length ? foto(p[0]) : { w: 1, h: 1 };
-    kol[i] += kaart(it); hoog[i] += f.h / f.w + 0.4;
-  });
-  grid.innerHTML = kol.map((k) => `<div>${k}</div>`).join('');
+  grid.innerHTML = zichtbaar.map(kaart).join('');
 }
 
 function renderTijd() {
